@@ -1,0 +1,12 @@
+{
+  "manifest": {
+    "name": "Marshall Multi-Room",
+    "description": "Control the power, volume, sources and equalizer of Marshall Multi-Room speakers."
+  },
+  "config_entries": {
+    "pin": {
+      "label": "PIN",
+      "description": "The PIN of the speakers. It is 1234 unless you changed it."
+    }
+  }
+}

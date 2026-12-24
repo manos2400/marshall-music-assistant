@@ -1,0 +1,14 @@
+{
+  "type": "player",
+  "domain": "marshall_multiroom",
+  "stage": "alpha",
+  "name": "Marshall Multi-Room",
+  "description": "Control the power, volume, sources and equalizer of Marshall Multi-Room speakers.",
+  "codeowners": ["@manos2400"],
+  "requirements": ["async-upnp-client==0.49.2"],
+  "documentation": "https://github.com/manos2400/marshall-music-assistant#readme",
+  "support_url": "https://github.com/manos2400/marshall-music-assistant/issues",
+  "icon": "speaker-wireless",
+  "multi_instance": false,
+  "upnp_discovery": ["urn:schemas-frontier-silicon-com:undok:fsapi:1"]
+}
