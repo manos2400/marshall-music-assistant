@@ -23,9 +23,14 @@ button.main { background:var(--gold); color:var(--on-gold); border-color:var(--g
 #now { font-weight:600; overflow-wrap:anywhere; }
 #slots { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:8px; }
 #slots button { text-align:left; overflow-wrap:anywhere; }
-form { display:flex; gap:8px; }
+form { display:flex; gap:8px; margin-top:14px; }
+input { background:var(--card); }
+details { margin-top:10px; }
+summary { cursor:pointer; color:var(--gold); padding:8px 0; }
+#back { border:0; padding:6px 0; color:var(--gold); }
+#more { margin-top:10px; width:100%; }
 input { flex:1; min-width:0; }
-nav { display:flex; flex-wrap:wrap; gap:4px; margin:12px 0 4px; align-items:center; }
+nav { display:flex; flex-wrap:wrap; gap:4px; margin:0 0 4px -8px; align-items:center; }
 nav button { border:0; padding:6px 8px; color:var(--gold); }
 ul { list-style:none; margin:0; padding:0; }
 li + li { border-top:1px solid var(--line); }
@@ -41,22 +46,24 @@ li span:first-child { color:var(--gold); width:1.2em; flex:none; text-align:cent
 <main>
 <header><h1>Marshall radio</h1><select id="speaker" aria-label="Speaker" hidden></select></header>
 <p id="message" role="status"></p>
+<button id="retry" hidden>Try again</button>
 <section id="off" hidden>
   <p>The speaker's radio list opens while it is on internet radio. Switching stops what plays now.</p>
   <button class="main" id="switch">Switch to internet radio</button>
 </section>
 <div id="on" hidden>
+<form id="search" role="search"><input id="term" type="search" maxlength="100" placeholder="Search all stations" aria-label="Search all stations"><button class="main">Search</button></form>
 <section>
   <div class="dim">Now playing</div><div id="now"></div>
+  <details id="save">
+    <summary>Save to a preset</summary>
+    <p class="dim" id="hint"></p>
+    <div id="slots"></div>
+  </details>
 </section>
 <section>
-  <h2>Save this station to a preset</h2>
-  <p class="dim" id="hint"></p>
-  <div id="slots"></div>
-</section>
-<section>
-  <form id="search"><input id="term" type="search" maxlength="100" placeholder="Search stations" aria-label="Search stations"><button class="main">Search</button></form>
-  <nav id="crumbs" aria-label="Folders"></nav>
+  <div id="results" hidden><button id="back">‹ Back to browsing</button><h2 id="found"></h2></div>
+  <div id="folders"><h2>Browse</h2><nav id="crumbs" aria-label="Folders"></nav></div>
   <ul id="items"></ul>
   <button id="more" hidden>Show more</button>
 </section>
@@ -66,6 +73,8 @@ li span:first-child { color:var(--gold); width:1.2em; flex:none; text-align:cent
 "use strict";
 const $ = id => document.getElementById(id);
 let speaker = "", path = [], items = [], total = 0, state = {}, turn = 0;
+// the folder a search was started from, to go back to
+let folder = [];
 
 function say(text, error) { $("message").textContent = text || ""; $("message").className = error ? "error" : "dim"; }
 async function call(name, body) {
@@ -80,7 +89,12 @@ async function call(name, body) {
 }
 async function run(text, action) {
   say(text);
-  try { await action(); say(""); } catch (error) { say(error.message, true); }
+  $("retry").hidden = true;
+  try { await action(); say(""); } catch (error) {
+    say(error.message, true);
+    $("retry").hidden = false;
+    $("retry").onclick = () => run(text, action);
+  }
 }
 function make(tag, text, click) {
   const element = document.createElement(tag);
@@ -106,18 +120,23 @@ function save(preset) {
   say("Saving…");
   call("save", { slot:preset.slot, name }).then(next => { show(next); say(`Saved ${name} as preset ${preset.slot}`); }, error => say(error.message, true));
 }
-const ICONS = { folder:"▸", search:"⌕", station:"♪", other:"" };
+const ICONS = { folder:"▸", station:"♪", other:"" };
 function draw() {
-  const crumbs = [{ name:"Radio" }, ...path];
+  const term = path.at(-1)?.term;
+  $("results").hidden = !term; $("folders").hidden = !!term;
+  $("found").textContent = term ? `${total} ${total === 1 ? "result" : "results"} for "${term}"` : "";
+  if (!term) folder = path;
+  const crumbs = path.length ? [{ name:"All" }, ...path] : [];
   $("crumbs").replaceChildren(...crumbs.map((step, index) => make("button", (index ? "› " : "") + step.name, () => open(path.slice(0, index)))));
-  $("items").replaceChildren(...items.map(item => {
+  // the search box is always there, so the search entry of the speaker is left out
+  $("items").replaceChildren(...items.filter(item => item.kind !== "search").map(item => {
     const row = make("li", ""), button = make("button", "", () => pick(item));
     button.append(make("span", ICONS[item.kind]), make("span", item.name));
     button.disabled = item.kind === "other";
     row.append(button);
     return row;
   }));
-  if (!items.length) $("items").append(make("li", path.at(-1)?.term ? "No stations found. Try another spelling, or with other capitals or accents." : "Nothing here"));
+  if (!items.length) $("items").append(make("li", term ? "No stations found. Try another spelling, or with other capitals or accents." : "Nothing here"));
   $("more").hidden = !items.length || items.length >= total;
 }
 const steps = list => list.map(({ key, term }) => ({ key, term }));
@@ -133,7 +152,6 @@ function open(next, more) {
 }
 function pick(item) {
   if (item.kind === "folder") return open([...path, { key:item.key, name:item.name }]);
-  if (item.kind === "search") return $("term").focus();
   run(`Starting ${item.name}…`, async () => {
     await call("play", { path:steps(path), key:item.key, name:item.name });
     for (let i = 0; i < 6; i++) {
@@ -152,15 +170,18 @@ $("search").onsubmit = event => {
   run(`Searching ${term}…`, async () => {
     const found = await call("search", { term });
     if (mine !== turn) return;
-    path = [...found.path.slice(0, -1), { ...found.path.at(-1), name:`"${term}"` }];
+    path = found.path;
     items = found.items; total = found.total;
     draw();
+    // hides the keyboard of a phone, which covers the results
+    $("term").blur();
   });
 };
+$("back").onclick = () => { $("term").value = ""; open(folder); };
 $("more").onclick = () => open(path, true);
 $("switch").onclick = () => run("Switching…", async () => { show(await call("radio", {})); if (state.radio) await open([]); });
 async function start() { show(await call("state", {})); if (state.radio) await open([]); }
-$("speaker").onchange = () => { speaker = $("speaker").value; path = []; run("Loading…", start); };
+$("speaker").onchange = () => { speaker = $("speaker").value; path = []; folder = []; $("term").value = ""; run("Loading…", start); };
 run("Loading…", async () => {
   const { speakers } = await call("speakers");
   if (!speakers.length) throw new Error("No speaker is available");

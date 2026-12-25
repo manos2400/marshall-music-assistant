@@ -485,9 +485,7 @@ class MarshallPlayer(PlayerProtocol):
         await self._check_radio()
         return await self._menu.browse(path, offset, limit)
 
-    async def search_radio(
-        self, term: str, limit: int
-    ) -> tuple[list[tuple[Step, str]], list[MenuItem], int]:
+    async def search_radio(self, term: str, limit: int) -> tuple[list[Step], list[MenuItem], int]:
         """Search radio stations, see RadioMenu.search."""
         await self._check_radio()
         return await self._menu.search(term, limit)

@@ -37,6 +37,10 @@ class FakeSpeaker:
         # the radio menu: a folder is a list of (name, type, content), see _navigate
         self.menu: list[Any] = []
         self.menu_path: list[list[Any]] = []
+        # how often the menu has to be opened before the radio service answers
+        self.menu_reloads = 0
+        # how many folders the radio service gives as empty although they are not
+        self.empty_answers = 0
         app = web.Application()
         app.router.add_get("/fsapi/{operation}/{path:.*}", self._handle)
         self.server = TestServer(app)
@@ -55,7 +59,16 @@ class FakeSpeaker:
             if callable(content):
                 content = content(self.nodes["netRemote.nav.searchTerm"])
             self.menu_path.append(content)
+        self.show_menu()
+
+    def show_menu(self) -> None:
+        """List the folder the menu is in."""
         items = self.menu_path[-1] if self.menu_path else self.menu
+        if self.menu_reloads and not self.menu_path:
+            items = []
+        if self.empty_answers and self.menu_path:
+            self.empty_answers -= 1
+            items = []
         self.lists["netRemote.nav.list"] = [{"name": x[0], "type": x[1]} for x in items]
         self.nodes["netRemote.nav.depth"] = len(self.menu_path)
         self.nodes["netRemote.nav.numItems"] = len(items)
@@ -127,6 +140,10 @@ class FakeSpeaker:
         value = int(raw)
         self.sets.append((path, value))
         self.nodes[path] = value
+        if path == "netRemote.nav.state" and value and self.menu_reloads:
+            self.menu_reloads -= 1
+            if not self.menu_reloads:
+                self.show_menu()
         if path == "netRemote.play.control":
             self.nodes["netRemote.play.status"] = {0: 6, 1: 2, 2: 3}.get(value, 2)
         elif path == "netRemote.nav.action.navigate":

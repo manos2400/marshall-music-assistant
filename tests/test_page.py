@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -48,9 +49,15 @@ class Page:
 
 
 @pytest.fixture
-async def page(mass: MusicAssistant, speaker: FakeSpeaker) -> AsyncGenerator[Page]:
+async def page(
+    mass: MusicAssistant, speaker: FakeSpeaker, monkeypatch: pytest.MonkeyPatch
+) -> AsyncGenerator[Page]:
     """Open the page as an admin."""
     await _add_speaker(mass, speaker)
+    # the simulated radio service needs no rest between loads
+    menu = sys.modules[f"music_assistant.providers.{DOMAIN}.menu"]
+    monkeypatch.setattr(menu, "LOAD_WINDOW", 0)
+    monkeypatch.setattr(menu, "EMPTY_PAUSE", 0)
     user = await mass.webserver.auth.create_user("tester", UserRole.ADMIN)
     provider = mass.get_provider(DOMAIN)
     assert provider is not None
@@ -100,6 +107,41 @@ async def test_browse(page: Page, speaker: FakeSpeaker) -> None:
     speaker.navigate(4294967295)
     again = await page("browse", path=popular)
     assert again["items"] == first["items"]
+
+
+async def test_radio_service_fails(page: Page, speaker: FakeSpeaker) -> None:
+    """A list that came back empty is loaded once more; a root that stays empty is an error."""
+    speaker.navigate(4294967295)
+    speaker.menu_reloads = 2
+    speaker.show_menu()
+    answer = await page("browse", status=502, path=[])
+    assert "radio service" in answer["error"]
+    assert len((await page("browse", path=[]))["items"]) == 3
+
+    speaker.empty_answers = 1
+    assert len((await page("browse", path=[{"key": 2}]))["items"]) == 2
+    speaker.empty_answers = 1
+    assert (await page("browse", path=SEARCH))["total"] == 2
+
+
+async def test_loads_are_spared(page: Page, speaker: FakeSpeaker) -> None:
+    """The radio service only takes a few loads in a row, so none is wasted."""
+
+    def loads() -> int:
+        return sum(1 for node, _ in speaker.sets if node == "netRemote.nav.action.navigate")
+
+    await page("browse", path=[])
+    before = loads()
+    # straight to the folder with the search, without trying the others
+    await page("search", term="jazz")
+    assert loads() == before + 2
+    # what was read before is not loaded again
+    for path in ([], [{"key": 2}], SEARCH):
+        await page("browse", path=path)
+    assert loads() == before + 2
+    # nor is the folder to play from, as the menu is still there
+    await page("play", path=SEARCH, key=0, name="jazz 1")
+    assert loads() == before + 2
 
 
 async def test_search_and_play(page: Page, speaker: FakeSpeaker, mass: MusicAssistant) -> None:

@@ -9,6 +9,8 @@ import aiohttp
 
 TIMEOUT = aiohttp.ClientTimeout(total=5)
 LIST_START = 4294967295
+# the speaker drops a connection that is used again, and a command must not be sent twice
+HEADERS = {"Connection": "close"}
 
 type FsApiValue = int | str | None
 
@@ -78,7 +80,7 @@ class FsApiClient:
         url = f"http://{self.host}/fsapi/{operation}/{path}"
         try:
             async with self._session.get(
-                url, params={"pin": self._pin, **params}, timeout=TIMEOUT
+                url, params={"pin": self._pin, **params}, timeout=TIMEOUT, headers=HEADERS
             ) as response:
                 if response.status == HTTPStatus.FORBIDDEN:
                     msg = f"{self.host} refused the PIN"

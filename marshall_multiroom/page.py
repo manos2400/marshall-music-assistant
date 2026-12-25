@@ -109,7 +109,7 @@ class RadioPage:
         term = str(data["term"]).strip()[:MAX_TEXT]
         path, items, total = await speaker.search_radio(term, PAGE_SIZE)
         return {
-            "path": [{"key": x.key, "name": name, "term": x.term} for x, name in path],
+            "path": [{"key": x.key, "term": x.term} for x in path],
             "items": [{"key": x.key, "name": x.name, "kind": x.kind} for x in items],
             "total": total,
         }
