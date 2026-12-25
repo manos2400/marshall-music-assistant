@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marshall radio</title>
+<style>
+:root { color-scheme: light dark; --bg:#f6f4f0; --card:#fff; --text:#1b1a19; --dim:#6d665c; --line:#e2dcd1; --gold:#8f6c1d; --on-gold:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141312; --card:#1f1d1b; --text:#f2ede4; --dim:#a69e91; --line:#35312c; --gold:#d9b45f; --on-gold:#1b1a19; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 system-ui, sans-serif; }
+main { max-width:720px; margin:0 auto; padding:16px 16px 48px; }
+header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+h1 { font-size:1.35rem; margin:0; flex:1; }
+h2 { font-size:1rem; margin:0 0 8px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-top:14px; }
+button, select, input { font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:8px; padding:9px 12px; min-height:44px; }
+button { cursor:pointer; }
+button:disabled { opacity:.5; cursor:default; }
+button.main { background:var(--gold); color:var(--on-gold); border-color:var(--gold); }
+:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+.dim { color:var(--dim); }
+#now { font-weight:600; overflow-wrap:anywhere; }
+#slots { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:8px; }
+#slots button { text-align:left; overflow-wrap:anywhere; }
+form { display:flex; gap:8px; }
+input { flex:1; min-width:0; }
+nav { display:flex; flex-wrap:wrap; gap:4px; margin:12px 0 4px; align-items:center; }
+nav button { border:0; padding:6px 8px; color:var(--gold); }
+ul { list-style:none; margin:0; padding:0; }
+li + li { border-top:1px solid var(--line); }
+li button { width:100%; border:0; border-radius:0; text-align:left; display:flex; gap:10px; padding:11px 6px; overflow-wrap:anywhere; }
+li span:first-child { color:var(--gold); width:1.2em; flex:none; text-align:center; }
+#message { min-height:1.4em; margin:12px 2px 0; }
+#message.error { color:#c0392b; }
+@media (prefers-color-scheme: dark) { #message.error { color:#ff8a7a; } }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>Marshall radio</h1><select id="speaker" aria-label="Speaker" hidden></select></header>
+<p id="message" role="status"></p>
+<section id="off" hidden>
+  <p>The speaker's radio list opens while it is on internet radio. Switching stops what plays now.</p>
+  <button class="main" id="switch">Switch to internet radio</button>
+</section>
+<div id="on" hidden>
+<section>
+  <div class="dim">Now playing</div><div id="now"></div>
+</section>
+<section>
+  <h2>Save this station to a preset</h2>
+  <p class="dim" id="hint"></p>
+  <div id="slots"></div>
+</section>
+<section>
+  <form id="search"><input id="term" type="search" maxlength="100" placeholder="Search stations" aria-label="Search stations"><button class="main">Search</button></form>
+  <nav id="crumbs" aria-label="Folders"></nav>
+  <ul id="items"></ul>
+  <button id="more" hidden>Show more</button>
+</section>
+</div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let speaker = "", path = [], items = [], total = 0, state = {}, turn = 0;
+
+function say(text, error) { $("message").textContent = text || ""; $("message").className = error ? "error" : "dim"; }
+async function call(name, body) {
+  const options = body && { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ speaker, ...body }) };
+  let answer;
+  try { answer = await fetch("api/" + name, options || {}); }
+  catch { throw new Error("Music Assistant does not answer"); }
+  if (answer.status === 410) throw new Error("This page has expired, open it again from Music Assistant");
+  const data = await answer.json().catch(() => ({}));
+  if (!answer.ok) throw new Error(data.error || "Something went wrong");
+  return data;
+}
+async function run(text, action) {
+  say(text);
+  try { await action(); say(""); } catch (error) { say(error.message, true); }
+}
+function make(tag, text, click) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  if (click) { element.type = "button"; element.onclick = click; }
+  return element;
+}
+function show(next) {
+  state = next;
+  $("off").hidden = state.radio; $("on").hidden = !state.radio;
+  $("now").textContent = state.station || "Nothing";
+  $("hint").textContent = state.can_save ? "The preset you pick is replaced. The speaker has no undo." : "Play a station first to save it.";
+  $("slots").replaceChildren(...state.presets.map(preset => {
+    const button = make("button", `${preset.slot}. ${preset.name || "Empty"}`, () => save(preset));
+    button.disabled = !state.can_save;
+    return button;
+  }));
+}
+function save(preset) {
+  const name = state.station;
+  if (preset.name === name) return say(`${name} is already preset ${preset.slot}`);
+  if (preset.name && !confirm(`Replace preset ${preset.slot}, "${preset.name}", with "${name}"?`)) return;
+  say("Saving…");
+  call("save", { slot:preset.slot, name }).then(next => { show(next); say(`Saved ${name} as preset ${preset.slot}`); }, error => say(error.message, true));
+}
+const ICONS = { folder:"▸", search:"⌕", station:"♪", other:"" };
+function draw() {
+  const crumbs = [{ name:"Radio" }, ...path];
+  $("crumbs").replaceChildren(...crumbs.map((step, index) => make("button", (index ? "› " : "") + step.name, () => open(path.slice(0, index)))));
+  $("items").replaceChildren(...items.map(item => {
+    const row = make("li", ""), button = make("button", "", () => pick(item));
+    button.append(make("span", ICONS[item.kind]), make("span", item.name));
+    button.disabled = item.kind === "other";
+    row.append(button);
+    return row;
+  }));
+  if (!items.length) $("items").append(make("li", path.at(-1)?.term ? "No stations found. Try another spelling, or with other capitals or accents." : "Nothing here"));
+  $("more").hidden = !items.length || items.length >= total;
+}
+const steps = list => list.map(({ key, term }) => ({ key, term }));
+function open(next, more) {
+  const mine = ++turn;
+  return run("Loading…", async () => {
+    const data = await call("browse", { path:steps(next), offset:more ? items.length : 0 });
+    if (mine !== turn) return;
+    path = next; total = data.total;
+    items = more ? items.concat(data.items) : data.items;
+    draw();
+  });
+}
+function pick(item) {
+  if (item.kind === "folder") return open([...path, { key:item.key, name:item.name }]);
+  if (item.kind === "search") return $("term").focus();
+  run(`Starting ${item.name}…`, async () => {
+    await call("play", { path:steps(path), key:item.key, name:item.name });
+    for (let i = 0; i < 6; i++) {
+      await new Promise(done => setTimeout(done, 1500));
+      show(await call("state", {}));
+      if (state.can_save && state.station === item.name) return;
+    }
+    if (!state.can_save) throw new Error(`${item.name} did not start`);
+  });
+}
+$("search").onsubmit = event => {
+  event.preventDefault();
+  const term = $("term").value.trim();
+  if (!term) return;
+  const mine = ++turn;
+  run(`Searching ${term}…`, async () => {
+    const found = await call("search", { term });
+    if (mine !== turn) return;
+    path = [...found.path.slice(0, -1), { ...found.path.at(-1), name:`"${term}"` }];
+    items = found.items; total = found.total;
+    draw();
+  });
+};
+$("more").onclick = () => open(path, true);
+$("switch").onclick = () => run("Switching…", async () => { show(await call("radio", {})); if (state.radio) await open([]); });
+async function start() { show(await call("state", {})); if (state.radio) await open([]); }
+$("speaker").onchange = () => { speaker = $("speaker").value; path = []; run("Loading…", start); };
+run("Loading…", async () => {
+  const { speakers } = await call("speakers");
+  if (!speakers.length) throw new Error("No speaker is available");
+  speaker = speakers[0].id;
+  $("speaker").replaceChildren(...speakers.map(({ id, name }) => { const option = make("option", name); option.value = id; return option; }));
+  $("speaker").hidden = speakers.length < 2;
+  await start();
+});
+setInterval(() => { if (speaker && !document.hidden) call("state", {}).then(show, () => {}); }, 10000);
+</script>
+</body>
+</html>

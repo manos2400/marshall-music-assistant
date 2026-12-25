@@ -3,12 +3,21 @@
   "domain": "marshall_multiroom",
   "stage": "alpha",
   "name": "Marshall Multi-Room",
-  "description": "Control the power, volume, sources and equalizer of Marshall Multi-Room speakers.",
-  "codeowners": ["@manos2400"],
+  "description": "Control Marshall Multi-Room speakers: power, volume, sources, equalizer, and their built-in internet radio with its presets.",
+  "codeowners": [
+    "@manos2400"
+  ],
   "requirements": [],
   "documentation": "https://github.com/manos2400/marshall-music-assistant#readme",
   "support_url": "https://github.com/manos2400/marshall-music-assistant/issues",
   "icon": "speaker-wireless",
   "multi_instance": false,
-  "mdns_discovery": ["_zound._tcp.local."]
+  "mdns_discovery": [
+    "_zound._tcp.local."
+  ],
+  "page": {
+    "label": "Marshall radio",
+    "scope": "players.control",
+    "icon": "mdi-radio"
+  }
 }

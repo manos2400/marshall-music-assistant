@@ -50,13 +50,21 @@ class FsApiClient:
         value = root.find("value")
         return None if value is None else _parse_value(value)
 
-    async def set(self, node: str, value: int) -> None:
+    async def set(self, node: str, value: int | str) -> None:
         """Set the value of a node."""
         await self._request("SET", node, value=str(value))
 
-    async def get_list(self, node: str, max_items: int = 100) -> list[dict[str, FsApiValue]]:
-        """Return the items of a list node, each with its integer key as ``key``."""
-        root = await self._request("LIST_GET_NEXT", f"{node}/{LIST_START}", maxItems=str(max_items))
+    async def get_list(
+        self, node: str, max_items: int = 100, after: int = LIST_START
+    ) -> list[dict[str, FsApiValue]]:
+        """
+        Return the items of a list node, each with its integer key as ``key``.
+
+        :param node: The list node.
+        :param max_items: The most items to return.
+        :param after: The key of the item before the first one to return.
+        """
+        root = await self._request("LIST_GET_NEXT", f"{node}/{after}", maxItems=str(max_items))
         items: list[dict[str, FsApiValue]] = []
         for element in root.findall("item"):
             item: dict[str, FsApiValue] = {"key": int(element.get("key", "0"))}

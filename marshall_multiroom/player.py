@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from music_assistant_models.enums import (
     IdentifierType,
@@ -35,6 +36,7 @@ from .constants import (
     EQ_BAND_MIN,
     MEDIA_NODES,
     MODE_NAMES,
+    NODE_ADD_PRESET,
     NODE_EQ_BASS,
     NODE_EQ_PRESET,
     NODE_EQ_PRESETS,
@@ -61,6 +63,7 @@ from .constants import (
     NODE_VERSION,
     NODE_VOLUME,
     NODE_VOLUME_STEPS,
+    PLAY_CAP_ADD_PRESET,
     PLAY_CAP_PAUSE,
     PLAY_CAP_STOP,
     PLAY_CONTROL_NEXT,
@@ -70,7 +73,9 @@ from .constants import (
     PLAY_CONTROL_STOP,
     POLL_INTERVAL_ACTIVE,
     POLL_INTERVAL_IDLE,
+    PRESET_SLOTS,
     PRESETS_INTERVAL,
+    RADIO_MODE_NAME,
     RESUME_TIMEOUT,
     STATE_NODES,
 )
@@ -82,6 +87,7 @@ from .fsapi import (
     FsApiNodeError,
     FsApiValue,
 )
+from .menu import MenuItem, RadioMenu, Step
 
 if TYPE_CHECKING:
     from .provider import MarshallProvider
@@ -211,12 +217,15 @@ class MarshallPlayer(PlayerProtocol):
         """
         super().__init__(provider, protocol_id)
         self.client = client
+        self._menu = RadioMenu(client)
         self._modes: dict[int, Mode] = {}
         self._eq_presets: dict[int, str] = {}
         self._presets: list[Preset] = []
         self._presets_read_at = 0.0
         # the preset that plays, None when it is something else
         self._preset: Preset | None = None
+        # the station that was told to play and does not yet
+        self._starting_station: str | None = None
         self._volume_max = DEFAULT_VOLUME_MAX
         self._raw_volume: int | None = None
         self._mode: Mode | None = None
@@ -432,6 +441,101 @@ class MarshallPlayer(PlayerProtocol):
         self._attr_current_media = None
         self._command_done()
 
+    # --- Internet radio, for the page of the provider ---
+
+    @property
+    def radio_source_id(self) -> str | None:
+        """Return the id of the internet radio source, None when the speaker has none."""
+        return self._radio_mode.source_id if self._radio_mode else None
+
+    async def get_radio_state(self) -> dict[str, Any]:
+        """
+        Return whether the speaker is on internet radio, its station and its presets.
+
+        :raises FsApiError: The speaker can not be reached.
+        """
+        state = {
+            node: await self._get_optional(node)
+            for node in (NODE_POWER, NODE_MODE, NODE_PLAY_STATUS, NODE_PLAY_NAME, NODE_PLAY_CAPS)
+        }
+        radio = bool(
+            state[NODE_POWER] and self._radio_mode and state[NODE_MODE] == self._radio_mode.key
+        )
+        station = state[NODE_PLAY_NAME] if radio and state[NODE_PLAY_STATUS] else None
+        caps = state[NODE_PLAY_CAPS]
+        saved = {preset.key: preset.name for preset in self._presets}
+        return {
+            "radio": radio,
+            "station": station,
+            "can_save": bool(
+                station
+                and state[NODE_PLAY_STATUS] in PLAYBACK_STATES
+                and isinstance(caps, int)
+                and caps & PLAY_CAP_ADD_PRESET
+            ),
+            "presets": [
+                {"slot": key + 1, "name": saved.get(key, "")} for key in range(PRESET_SLOTS)
+            ],
+        }
+
+    async def browse_radio(
+        self, path: list[Step], offset: int, limit: int
+    ) -> tuple[list[MenuItem], int]:
+        """Return some items of a folder of the radio menu, and how many it has."""
+        await self._check_radio()
+        return await self._menu.browse(path, offset, limit)
+
+    async def search_radio(
+        self, term: str, limit: int
+    ) -> tuple[list[tuple[Step, str]], list[MenuItem], int]:
+        """Search radio stations, see RadioMenu.search."""
+        await self._check_radio()
+        return await self._menu.search(term, limit)
+
+    async def play_station(self, path: list[Step], key: int, name: str) -> None:
+        """Play a station of the radio menu."""
+        await self._check_radio()
+        self._command_count += 1
+        await self._menu.play(path, key, name)
+        self._station_starts(name, self._radio_mode, None)
+
+    async def save_preset(self, slot: int, name: str) -> None:
+        """
+        Save the station that plays as a preset, in place of the one that was there.
+
+        :param slot: The number of the preset, from 1.
+        :param name: The station the user means to save, as another one can play by now.
+        """
+        state = await self.get_radio_state()
+        if not 1 <= slot <= PRESET_SLOTS:
+            msg = f"There is no preset {slot}"
+            raise PlayerCommandFailed(msg)
+        if not state["can_save"] or state["station"] != name:
+            msg = f"{name} does not play right now"
+            raise PlayerCommandFailed(msg)
+        await self._set(NODE_ADD_PRESET, slot - 1)
+        # the list of presets follows a little later
+        for _ in range(5):
+            await asyncio.sleep(0.5)
+            await self._read_presets()
+            if any((x.key, x.name) == (slot - 1, name) for x in self._presets):
+                break
+        else:
+            msg = f"The speaker did not save {name}"
+            raise PlayerCommandFailed(msg)
+        self._command_done()
+
+    @property
+    def _radio_mode(self) -> Mode | None:
+        """Return the internet radio mode."""
+        return next((x for x in self._modes.values() if x.name == RADIO_MODE_NAME), None)
+
+    async def _check_radio(self) -> None:
+        """Raise when the speaker is not on internet radio, as its menu is that of its mode."""
+        if self._radio_mode is None or await self.client.get(NODE_MODE) != self._radio_mode.key:
+            msg = f"{self.name} is not on internet radio"
+            raise PlayerCommandFailed(msg)
+
     async def select_sound_mode(self, sound_mode: str) -> None:
         """Select an equalizer preset."""
         key = next((x for x in self._eq_presets if f"eq_{x}" == sound_mode), None)
@@ -494,17 +598,22 @@ class MarshallPlayer(PlayerProtocol):
             await self._set(NODE_NAV_STATE, 1)
         await self._set(NODE_SELECT_PRESET, preset.key)
         mode = next((x for x in self._modes.values() if x.name == preset.mode_name), self._mode)
+        self._station_starts(preset.name, mode, preset)
+
+    def _station_starts(self, name: str, mode: Mode | None, preset: Preset | None) -> None:
+        """Publish that a station was told to play, and read soon whether it does."""
         self._mode = mode
         self._preset = preset
+        self._starting_station = name
         self._stopped = False
         # the station takes a few seconds to play, and reads as idle until then
         self._paused_mode = mode
         self._resume_deadline = time.monotonic() + RESUME_TIMEOUT
         self._attr_playback_state = PlaybackState.PLAYING
         self._attr_current_media = PlayerMedia(
-            uri=f"{self.protocol_id}/{preset.source_id}",
-            title=preset.name,
-            source_id=preset.source_id,
+            uri=f"{self.protocol_id}/{self._source_id}",
+            title=name,
+            source_id=self._source_id,
         )
         self._command_done()
         if self.player is not None:
@@ -662,9 +771,10 @@ class MarshallPlayer(PlayerProtocol):
         :param starting: Whether the speaker does not play yet, but was told to.
         :return: The name of the station that plays, or is about to.
         """
-        if self._preset and starting and time.monotonic() < self._resume_deadline:
+        if self._starting_station and starting and time.monotonic() < self._resume_deadline:
             # it can still name the station of before
-            return self._preset.name
+            return self._starting_station
+        self._starting_station = None
         self._preset = next(
             (
                 preset

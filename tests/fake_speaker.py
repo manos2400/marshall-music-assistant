@@ -34,6 +34,9 @@ class FakeSpeaker:
         }
         self.lists: dict[str, list[dict[str, Any]]] = {}
         self.sets: list[tuple[str, int]] = []
+        # the radio menu: a folder is a list of (name, type, content), see _navigate
+        self.menu: list[Any] = []
+        self.menu_path: list[list[Any]] = []
         app = web.Application()
         app.router.add_get("/fsapi/{operation}/{path:.*}", self._handle)
         self.server = TestServer(app)
@@ -43,31 +46,97 @@ class FakeSpeaker:
         """Return the address of the speaker, with its port."""
         return f"{self.server.host}:{self.server.port}"
 
+    def navigate(self, key: int) -> None:
+        """Open a folder of the menu by its key, 4294967295 for the one above."""
+        if key == 4294967295:
+            self.menu_path.pop()
+        else:
+            content = (self.menu_path[-1] if self.menu_path else self.menu)[key][2]
+            if callable(content):
+                content = content(self.nodes["netRemote.nav.searchTerm"])
+            self.menu_path.append(content)
+        items = self.menu_path[-1] if self.menu_path else self.menu
+        self.lists["netRemote.nav.list"] = [{"name": x[0], "type": x[1]} for x in items]
+        self.nodes["netRemote.nav.depth"] = len(self.menu_path)
+        self.nodes["netRemote.nav.numItems"] = len(items)
+
+    def add_radio(self) -> None:
+        """Put the speaker on internet radio, with a menu and presets."""
+        many = [(f"Station {i}", 1, None) for i in range(60)]
+        self.menu = [
+            ("Local", 0, [("Local FM", 1, None)]),
+            ("My Favourites", 0, []),
+            (
+                "Stations",
+                0,
+                [
+                    ("Popular", 0, many),
+                    ("Search", 2, lambda term: [(f"{term} 1", 1, None), (f"{term} 2", 1, None)]),
+                ],
+            ),
+        ]
+        self.nodes |= {
+            "netRemote.sys.mode": 6,
+            "netRemote.play.status": 2,
+            "netRemote.play.caps": 2050,
+            "netRemote.play.info.name": "Local FM",
+            "netRemote.play.addPreset": 0,
+            "netRemote.nav.state": 1,
+            "netRemote.nav.status": 1,
+            "netRemote.nav.searchTerm": "",
+            "netRemote.nav.action.navigate": 0,
+            "netRemote.nav.action.selectItem": 0,
+        }
+        self.lists["netRemote.nav.presets"] = [{"name": "", "type": ""} for _ in range(15)]
+        self.lists["netRemote.nav.presets"][0] = {"name": "Old FM", "type": "IR"}
+        # the Marshall app left the menu in a folder
+        self.navigate(0)
+
     async def _handle(self, request: web.Request) -> web.Response:
         if request.query.get("pin") != self.pin:
             return web.Response(status=403)
         operation, path = request.match_info["operation"], request.match_info["path"]
         if operation == "LIST_GET_NEXT":
-            node = path.rpartition("/")[0]
-            if node not in self.lists:
-                return _answer("FS_NODE_DOES_NOT_EXIST")
-            items = "".join(
-                f'<item key="{key}">'
-                + "".join(f'<field name="{k}">{_value(v)}</field>' for k, v in item.items())
-                + "</item>"
-                for key, item in enumerate(self.lists[node])
-            )
-            return _answer("FS_OK", items + "<listend/>")
+            node, _, after = path.rpartition("/")
+            return self._list(node, int(after), int(request.query["maxItems"]))
         if path not in self.nodes:
             return _answer("FS_NODE_DOES_NOT_EXIST")
         if operation == "SET":
-            value = int(request.query["value"])
-            self.sets.append((path, value))
-            self.nodes[path] = value
-            if path == "netRemote.play.control":
-                self.nodes["netRemote.play.status"] = {0: 6, 1: 2, 2: 3}.get(value, 2)
+            self._set(path, request.query["value"])
             return _answer("FS_OK")
         return _answer("FS_OK", f"<value>{_value(self.nodes[path])}</value>")
+
+    def _list(self, node: str, after: int, limit: int) -> web.Response:
+        if node not in self.lists:
+            return _answer("FS_NODE_DOES_NOT_EXIST")
+        if node == "netRemote.nav.list" and not self.lists[node]:
+            return _answer("FS_FAIL")
+        start = 0 if after == 4294967295 else after + 1
+        items = "".join(
+            f'<item key="{key}">'
+            + "".join(f'<field name="{k}">{_value(v)}</field>' for k, v in item.items())
+            + "</item>"
+            for key, item in list(enumerate(self.lists[node]))[start : start + limit]
+        )
+        return _answer("FS_OK", items + "<listend/>")
+
+    def _set(self, path: str, raw: str) -> None:
+        if path == "netRemote.nav.searchTerm":
+            self.nodes[path] = raw
+            return
+        value = int(raw)
+        self.sets.append((path, value))
+        self.nodes[path] = value
+        if path == "netRemote.play.control":
+            self.nodes["netRemote.play.status"] = {0: 6, 1: 2, 2: 3}.get(value, 2)
+        elif path == "netRemote.nav.action.navigate":
+            self.navigate(value)
+        elif path == "netRemote.nav.action.selectItem":
+            name = self.lists["netRemote.nav.list"][value]["name"]
+            self.nodes |= {"netRemote.play.info.name": name, "netRemote.play.status": 2}
+        elif path == "netRemote.play.addPreset":
+            name = self.nodes["netRemote.play.info.name"]
+            self.lists["netRemote.nav.presets"][value] = {"name": name, "type": "IR"}
 
 
 def _value(value: int | str) -> str:

@@ -16,9 +16,11 @@ from music_assistant.models.player_provider import PlayerProvider
 
 from .constants import CONF_PIN, DEFAULT_PIN, NODE_RADIO_ID, PROTOCOL_ID_PREFIX
 from .fsapi import FsApiAuthError, FsApiClient, FsApiConnectionError, FsApiError
+from .page import PAGE_FILE, RadioPage
 from .player import MarshallPlayer
 
 if TYPE_CHECKING:
+    from aiohttp import web
     from zeroconf.asyncio import AsyncServiceInfo
 
 
@@ -29,6 +31,16 @@ class MarshallProvider(PlayerProvider):
         """Prepare the provider before it is loaded."""
         # serializes setups, as a speaker announces itself more than once
         self._setup_lock = asyncio.Lock()
+        self._page = RadioPage(self, await asyncio.to_thread(PAGE_FILE.read_text, "utf-8"))
+
+    @property
+    def speakers(self) -> list[MarshallPlayer]:
+        """Return the speakers that were found."""
+        return [x for x in self.protocols if isinstance(x, MarshallPlayer)]
+
+    async def handle_page_request(self, request: web.Request, path: str) -> web.StreamResponse:
+        """Serve the page to find radio stations."""
+        return await self._page.handle(request, path)
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return the settings of the provider."""
@@ -68,8 +80,7 @@ class MarshallProvider(PlayerProvider):
         :param manual: Whether the user configured the address, so a failure is worth a warning.
         """
         async with self._setup_lock:
-            attached = [x for x in self.protocols if isinstance(x, MarshallPlayer)]
-            if any(x.client.host == host and x.available for x in attached):
+            if any(x.client.host == host and x.available for x in self.speakers):
                 return
             pin = str(self.config.get_value(CONF_PIN) or DEFAULT_PIN)
             client = FsApiClient(host, pin, self.mass.http_session)

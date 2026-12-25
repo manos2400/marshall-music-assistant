@@ -12,6 +12,9 @@ POLL_INTERVAL_IDLE: Final = 15
 RESUME_TIMEOUT: Final = 10
 # seconds between two reads of the saved stations, which change in the Marshall app
 PRESETS_INTERVAL: Final = 60
+# the presets on the knob; the speaker lists more slots, which nothing on it can reach
+PRESET_SLOTS: Final = 7
+RADIO_MODE_NAME: Final = "Internet Radio"
 
 # used when the speaker does not report its number of volume steps
 DEFAULT_VOLUME_MAX: Final = 32
@@ -64,6 +67,7 @@ NODE_VOLUME_STEPS: Final = "netRemote.sys.caps.volumeSteps"
 NODE_VALID_MODES: Final = "netRemote.sys.caps.validModes"
 NODE_EQ_PRESETS: Final = "netRemote.sys.caps.eqPresets"
 NODE_NAV_STATE: Final = "netRemote.nav.state"
+NODE_ADD_PRESET: Final = "netRemote.play.addPreset"
 NODE_PRESETS: Final = "netRemote.nav.presets"
 NODE_SELECT_PRESET: Final = "netRemote.nav.action.selectPreset"
 NODE_PLAY_STATUS: Final = "netRemote.play.status"
@@ -102,6 +106,7 @@ MEDIA_NODES: Final = (
 # bits of netRemote.play.caps
 PLAY_CAP_PAUSE: Final = 1
 PLAY_CAP_STOP: Final = 2
+PLAY_CAP_ADD_PRESET: Final = 2048
 
 PLAY_CONTROL_STOP: Final = 0
 PLAY_CONTROL_PLAY: Final = 1

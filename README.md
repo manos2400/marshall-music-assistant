@@ -10,6 +10,9 @@ the speaker plays by itself (internet radio, Spotify, Bluetooth).
 The radio stations you saved as presets in the Marshall app show up in the source list of the
 speaker, so you can play them from Music Assistant too.
 
+The **Marshall radio** page in the main menu browses and searches the speaker's own radio stations,
+plays them and saves the one that plays to a preset. Saving replaces the station in that preset.
+
 FSAPI can't stream audio, so music from Music Assistant goes over the speaker's AirPlay,
 Chromecast or DLNA. **Keep at least one of those providers enabled**; Music Assistant joins them
 into a single player.
