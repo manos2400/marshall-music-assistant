@@ -43,6 +43,7 @@ from .constants import (
     NODE_MODE,
     NODE_MODEL,
     NODE_MUTE,
+    NODE_NAV_STATE,
     NODE_PLAY_ALBUM,
     NODE_PLAY_ARTIST,
     NODE_PLAY_CAPS,
@@ -54,6 +55,8 @@ from .constants import (
     NODE_PLAY_STATUS,
     NODE_PLAY_TEXT,
     NODE_POWER,
+    NODE_PRESETS,
+    NODE_SELECT_PRESET,
     NODE_VALID_MODES,
     NODE_VERSION,
     NODE_VOLUME,
@@ -67,6 +70,7 @@ from .constants import (
     PLAY_CONTROL_STOP,
     POLL_INTERVAL_ACTIVE,
     POLL_INTERVAL_IDLE,
+    PRESETS_INTERVAL,
     RESUME_TIMEOUT,
     STATE_NODES,
 )
@@ -155,6 +159,32 @@ class Mode:
         )
 
 
+@dataclass(frozen=True)
+class Preset:
+    """
+    A station (or playlist) saved on the speaker, as in the Marshall app and on its knob.
+
+    :param key: The number of the preset, from 0.
+    :param name: The name of the station.
+    :param mode_name: The name of the mode it plays in.
+    """
+
+    key: int
+    name: str
+    mode_name: str
+
+    @property
+    def source_id(self) -> str:
+        """Return the id of the source this preset is in Music Assistant."""
+        return f"preset_{self.key}"
+
+    def as_source(self) -> PlayerSource:
+        """Return the preset as a source of the player."""
+        return PlayerSource(
+            id=self.source_id, name=f"{self.key + 1}. {self.name}", can_play_pause=True
+        )
+
+
 class MarshallPlayer(PlayerProtocol):
     """
     Control of one speaker: its power, volume, sources, equalizer and native playback.
@@ -183,6 +213,10 @@ class MarshallPlayer(PlayerProtocol):
         self.client = client
         self._modes: dict[int, Mode] = {}
         self._eq_presets: dict[int, str] = {}
+        self._presets: list[Preset] = []
+        self._presets_read_at = 0.0
+        # the preset that plays, None when it is something else
+        self._preset: Preset | None = None
         self._volume_max = DEFAULT_VOLUME_MAX
         self._raw_volume: int | None = None
         self._mode: Mode | None = None
@@ -227,12 +261,10 @@ class MarshallPlayer(PlayerProtocol):
             self._volume_max = steps - 1
 
         self._modes = {
-            key: Mode(key, MODE_NAMES.get(name.lower(), name), selectable)
+            key: Mode(key, _mode_name(name), selectable)
             for key, (name, selectable) in (await self._get_labels(NODE_VALID_MODES)).items()
         } or {key: Mode(key, name) for key, name in DEFAULT_MODES.items()}
-        self._attr_source_list = [
-            mode.as_source() for mode in self._modes.values() if not mode.is_inactive
-        ]
+        await self._read_presets()
         self._eq_presets = {
             key: name for key, (name, _) in (await self._get_labels(NODE_EQ_PRESETS)).items()
         } or DEFAULT_EQ_PRESETS
@@ -294,13 +326,15 @@ class MarshallPlayer(PlayerProtocol):
             return None
         if self._output_active and (self._mode.is_transport or not self._stream_arrived):
             return None
-        return self._mode.source_id
+        return self._source_id
 
     async def poll(self) -> None:
         """Read the state of the speaker."""
         command_count = self._command_count
         try:
             state = await self._read_state()
+            if time.monotonic() - self._presets_read_at > PRESETS_INTERVAL:
+                await self._read_presets()
         except FsApiError as err:
             if self._attr_available:
                 self.logger.info("Lost %s: %s", self.name, err)
@@ -315,6 +349,7 @@ class MarshallPlayer(PlayerProtocol):
     async def on_detach(self) -> None:
         """Stop what still runs for the speaker."""
         self.mass.cancel_timer(self._poll_task_id)
+        self.mass.cancel_timer(f"{self._poll_task_id}_late")
         await super().on_detach()
 
     # --- Commands ---
@@ -382,13 +417,17 @@ class MarshallPlayer(PlayerProtocol):
         self._command_done()
 
     async def select_source(self, source: str) -> None:
-        """Switch the speaker to one of its sources."""
+        """Switch the speaker to one of its sources, or play one of its presets."""
+        if preset := next((x for x in self._presets if x.source_id == source), None):
+            await self._play_preset(preset)
+            return
         mode = next((x for x in self._modes.values() if x.source_id == source), None)
         if mode is None:
             msg = f"{self.name} has no source {source}"
             raise PlayerCommandFailed(msg)
         await self._set(NODE_MODE, mode.key)
         self._mode = mode
+        self._preset = None
         self._stopped = False
         self._attr_current_media = None
         self._command_done()
@@ -440,6 +479,73 @@ class MarshallPlayer(PlayerProtocol):
         self.update_state()
         if self.player is not None:
             self.mass.call_later(1.5, self.poll, task_id=self._poll_task_id)
+
+    @property
+    def _source_id(self) -> str | None:
+        """Return the source the speaker is on: the preset it plays, else its mode."""
+        if self._preset is not None:
+            return self._preset.source_id
+        return self._mode.source_id if self._mode else None
+
+    async def _play_preset(self, preset: Preset) -> None:
+        """Play a preset, which also switches the speaker to the mode of the preset."""
+        if await self._get_nav_state() != 1:
+            # the speaker only takes a preset while its menu is open to clients
+            await self._set(NODE_NAV_STATE, 1)
+        await self._set(NODE_SELECT_PRESET, preset.key)
+        mode = next((x for x in self._modes.values() if x.name == preset.mode_name), self._mode)
+        self._mode = mode
+        self._preset = preset
+        self._stopped = False
+        # the station takes a few seconds to play, and reads as idle until then
+        self._paused_mode = mode
+        self._resume_deadline = time.monotonic() + RESUME_TIMEOUT
+        self._attr_playback_state = PlaybackState.PLAYING
+        self._attr_current_media = PlayerMedia(
+            uri=f"{self.protocol_id}/{preset.source_id}",
+            title=preset.name,
+            source_id=preset.source_id,
+        )
+        self._command_done()
+        if self.player is not None:
+            self.mass.call_later(6, self.poll, task_id=f"{self._poll_task_id}_late")
+
+    async def _get_nav_state(self) -> FsApiValue:
+        """Return whether the menu of the speaker is open to clients, None when not known."""
+        try:
+            return await self._get_optional(NODE_NAV_STATE)
+        except FsApiError:
+            return None
+
+    async def _read_presets(self) -> None:
+        """
+        Read the presets saved on the speaker, and list them after its modes.
+
+        :raises FsApiError: The speaker can not be reached or refuses the PIN.
+        """
+        self._presets_read_at = time.monotonic()
+        try:
+            items = await self.client.get_list(NODE_PRESETS)
+        except FsApiAuthError, FsApiConnectionError:
+            raise
+        except FsApiError as err:
+            # not there, or refused while the speaker is busy: keep what was read before
+            self.logger.debug("%s", err)
+        else:
+            self._presets = [
+                Preset(
+                    int(item["key"] or 0),
+                    str(item["name"]),
+                    _mode_name(str(item.get("type") or "")),
+                )
+                for item in items
+                # a slot without a station has no name
+                if item.get("name")
+            ]
+        self._attr_source_list = [
+            *(mode.as_source() for mode in self._modes.values() if not mode.is_inactive),
+            *(preset.as_source() for preset in self._presets),
+        ]
 
     async def _halt(self) -> None:
         """Pause what plays, or stop it when the speaker says it can only be stopped."""
@@ -548,6 +654,27 @@ class MarshallPlayer(PlayerProtocol):
             if isinstance(value := state[node], int)
         ]
 
+    def _match_preset(self, title: str, *, starting: bool) -> str:
+        """
+        Find the preset that plays by its name, as the speaker does not say which one it is.
+
+        :param title: The name of the station the speaker reports.
+        :param starting: Whether the speaker does not play yet, but was told to.
+        :return: The name of the station that plays, or is about to.
+        """
+        if self._preset and starting and time.monotonic() < self._resume_deadline:
+            # it can still name the station of before
+            return self._preset.name
+        self._preset = next(
+            (
+                preset
+                for preset in self._presets
+                if self._mode and (preset.name, preset.mode_name) == (title, self._mode.name)
+            ),
+            None,
+        )
+        return title
+
     def _apply_playback(self, state: dict[str, FsApiValue]) -> None:
         """Take over what the speaker plays."""
         status = state[NODE_PLAY_STATUS]
@@ -572,21 +699,30 @@ class MarshallPlayer(PlayerProtocol):
         self._attr_elapsed_time_last_updated = time.time() if isinstance(position, int) else None
 
         title = state.get(NODE_PLAY_NAME) or state.get(NODE_PLAY_TEXT)
+        if playback_state == PlaybackState.IDLE:
+            self._preset = None
+        elif title:
+            title = self._match_preset(str(title), starting=status not in PLAYBACK_STATES)
         if playback_state == PlaybackState.IDLE or not title or self._mode is None:
             self._attr_current_media = None
             return
         duration = state.get(NODE_PLAY_DURATION)
         self._attr_current_media = PlayerMedia(
-            uri=f"{self.protocol_id}/{self._mode.source_id}",
+            uri=f"{self.protocol_id}/{self._source_id}",
             title=str(title),
             artist=_text(state.get(NODE_PLAY_ARTIST)),
             album=_text(state.get(NODE_PLAY_ALBUM)),
             image_url=_text(state.get(NODE_PLAY_IMAGE)),
             duration=duration / 1000 if isinstance(duration, int) and duration else None,
-            source_id=self._mode.source_id,
+            source_id=self._source_id,
             elapsed_time=self._attr_elapsed_time,
             elapsed_time_last_updated=self._attr_elapsed_time_last_updated,
         )
+
+
+def _mode_name(label: str) -> str:
+    """Return the readable name for the label the speaker gives a mode."""
+    return MODE_NAMES.get(label.lower(), label)
 
 
 def _text(value: FsApiValue) -> str | None:

@@ -327,21 +327,6 @@ wheels = [
 ]
 
 [[package]]
-name = "async-upnp-client"
-version = "0.49.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "defusedxml" },
-    { name = "python-didl-lite" },
-    { name = "voluptuous" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/be/db/ef4e127514e01a8d24250c8a7142b72754cbaf34fdc88939410dbe76c1a2/async_upnp_client-0.49.2.tar.gz", hash = "sha256:cfbf926e7a43393f15fb597a7268de7c1e224893efffdf9bade4c5cc8da6c36f", size = 132194, upload-time = "2026-12-13T16:49:31.08Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/84/79/79133ecf0272300244435b1e999e8c4dc8d9f4fcfe21d3e6da2a04a5c241/async_upnp_client-0.49.2-py3-none-any.whl", hash = "sha256:3493d91a34c2dba546f7412098bc6635cffc56732f1ff05ea13c698a95a6f1cf", size = 110770, upload-time = "2026-12-13T16:49:29.773Z" },
-]
-
-[[package]]
 name = "attrs"
 version = "26.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1233,7 +1218,6 @@ source = { virtual = "." }
 [package.dev-dependencies]
 dev = [
     { name = "aiosendspin", extra = ["server"] },
-    { name = "async-upnp-client" },
     { name = "av" },
     { name = "codespell" },
     { name = "music-assistant" },
@@ -1256,7 +1240,6 @@ sendspin = [
 [package.metadata.requires-dev]
 dev = [
     { name = "aiosendspin", extras = ["server"], specifier = "==14.0.0" },
-    { name = "async-upnp-client", specifier = "==0.49.2" },
     { name = "av", specifier = "==19.0.2" },
     { name = "codespell", specifier = "==2.4.3" },
     { name = "music-assistant", git = "https://github.com/music-assistant/server?rev=2.12.0b2" },
@@ -2129,18 +2112,6 @@ wheels = [
 ]
 
 [[package]]
-name = "python-didl-lite"
-version = "1.5.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "defusedxml" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/8d/27/e2beebfee71df056fa6a50f044707765ab5e70b10ccf8768e09c78101db0/python_didl_lite-1.5.2.tar.gz", hash = "sha256:1ec2b09309701745befca09b15427724d60e333c882e6504ab8b0d835e32524b", size = 14625, upload-time = "2026-10-21T20:44:35.961Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/b2/217943fe2fa1fb4f3a0808272f6d2a5f4901e7be2eb8e28a93f8fa6937fc/python_didl_lite-1.5.2-py3-none-any.whl", hash = "sha256:ed93f40ee77461b2303a6414ecca090ff3adb1b7633265e8d53352bd57febb0a", size = 9729, upload-time = "2026-10-21T20:44:34.815Z" },
-]
-
-[[package]]
 name = "python-discovery"
 version = "1.9.5"
 source = { registry = "https://pypi.org/simple" }
@@ -2612,15 +2583,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b3/bd/e40ad2df6a9efc1f859ea23d63fd7371cff68252833f182ca9af819bb4d3/virtualenv-21.15.6.tar.gz", hash = "sha256:c8b65c7d206ca6ef18de9352c160b3f04f66fff9f6b0ec8fd31f14688eba52c4", size = 5641659, upload-time = "2026-11-06T18:17:32.46Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0a/63/fd514dee3159f74a96ac01beb8f460b65e4ef0b972f63f4fe9f0cd2aa0e3/virtualenv-21.15.6-py3-none-any.whl", hash = "sha256:4b99ab9b95ff11043939bb4cad2fa0449175fa5a478372864f62160cb6c1a7ed", size = 5680963, upload-time = "2026-11-06T18:17:30.128Z" },
-]
-
-[[package]]
-name = "voluptuous"
-version = "0.16.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/92/f4/0738e6849858deae22218be3bbb8207ba83a96e9d0ec7e8e8cd67b30e5ca/voluptuous-0.16.0.tar.gz", hash = "sha256:006535e22fed944aec17bef6e8725472476194743c87bd233e912eb463f8ff05", size = 54238, upload-time = "2025-12-18T23:18:46.08Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/00/0e0da784245c93cf346150ab67634177bf277f93b7a162bb56c928c39c04/voluptuous-0.16.0-py3-none-any.whl", hash = "sha256:ee342095263e1b5afbd4d418cb5adc92810eebfd07696bb033a261210df33db4", size = 31931, upload-time = "2025-12-18T23:18:44.694Z" },
 ]
 
 [[package]]

@@ -7,6 +7,9 @@ Marshall Multi-Room speakers provider for [Music Assistant](https://www.music-as
 This provider uses FSAPI to control the speaker: power, volume, sources, equalizer, and whatever
 the speaker plays by itself (internet radio, Spotify, Bluetooth).
 
+The radio stations you saved as presets in the Marshall app show up in the source list of the
+speaker, so you can play them from Music Assistant too.
+
 FSAPI can't stream audio, so music from Music Assistant goes over the speaker's AirPlay,
 Chromecast or DLNA. **Keep at least one of those providers enabled**; Music Assistant joins them
 into a single player.

@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import TYPE_CHECKING, cast
-from urllib.parse import urlparse
 
 from music_assistant_models.config_entries import ConfigEntry
 from music_assistant_models.enums import ConfigEntryType
+from zeroconf import ServiceStateChange
 
 from music_assistant.constants import CONF_ENTRY_MANUAL_DISCOVERY_IPS
+from music_assistant.helpers.util import get_primary_ip_address_from_zeroconf
 from music_assistant.models.player_provider import PlayerProvider
 
 from .constants import CONF_PIN, DEFAULT_PIN, NODE_RADIO_ID, PROTOCOL_ID_PREFIX
@@ -18,7 +19,7 @@ from .fsapi import FsApiAuthError, FsApiClient, FsApiConnectionError, FsApiError
 from .player import MarshallPlayer
 
 if TYPE_CHECKING:
-    from async_upnp_client.utils import CaseInsensitiveDict
+    from zeroconf.asyncio import AsyncServiceInfo
 
 
 class MarshallProvider(PlayerProvider):
@@ -26,7 +27,7 @@ class MarshallProvider(PlayerProvider):
 
     async def handle_async_init(self) -> None:
         """Prepare the provider before it is loaded."""
-        # serializes setups, as SSDP answers more than once for one speaker
+        # serializes setups, as a speaker announces itself more than once
         self._setup_lock = asyncio.Lock()
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
@@ -50,12 +51,13 @@ class MarshallProvider(PlayerProvider):
             if host.strip():
                 await self.setup_speaker(host.strip(), manual=True)
 
-    async def on_upnp_service_discovered(
-        self, search_target: str, discovery_info: CaseInsensitiveDict
+    async def on_mdns_service_state_change(
+        self, name: str, state_change: ServiceStateChange, info: AsyncServiceInfo | None
     ) -> None:
-        """Set up a speaker that answered the SSDP search."""
-        location = discovery_info.get("location")
-        if location and (host := urlparse(location).hostname):
+        """Set up a speaker that announces itself; one that is gone is noticed by its poll."""
+        if info is None or state_change == ServiceStateChange.Removed:
+            return
+        if host := get_primary_ip_address_from_zeroconf(info):
             await self.setup_speaker(host)
 
     async def setup_speaker(self, host: str, *, manual: bool = False) -> None:

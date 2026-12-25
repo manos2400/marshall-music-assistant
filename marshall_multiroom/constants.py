@@ -10,6 +10,8 @@ POLL_INTERVAL_ACTIVE: Final = 5
 POLL_INTERVAL_IDLE: Final = 15
 # seconds a source gets to play again after a play command; radio takes three to four
 RESUME_TIMEOUT: Final = 10
+# seconds between two reads of the saved stations, which change in the Marshall app
+PRESETS_INTERVAL: Final = 60
 
 # used when the speaker does not report its number of volume steps
 DEFAULT_VOLUME_MAX: Final = 32
@@ -61,6 +63,9 @@ NODE_RADIO_ID: Final = "netRemote.sys.info.radioId"
 NODE_VOLUME_STEPS: Final = "netRemote.sys.caps.volumeSteps"
 NODE_VALID_MODES: Final = "netRemote.sys.caps.validModes"
 NODE_EQ_PRESETS: Final = "netRemote.sys.caps.eqPresets"
+NODE_NAV_STATE: Final = "netRemote.nav.state"
+NODE_PRESETS: Final = "netRemote.nav.presets"
+NODE_SELECT_PRESET: Final = "netRemote.nav.action.selectPreset"
 NODE_PLAY_STATUS: Final = "netRemote.play.status"
 NODE_PLAY_CONTROL: Final = "netRemote.play.control"
 NODE_PLAY_CAPS: Final = "netRemote.play.caps"

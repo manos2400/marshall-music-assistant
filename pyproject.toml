@@ -12,8 +12,6 @@ dev = [
   # scripts/server_pin.py moves it to a release, with the sendspin group below
   "music-assistant @ git+https://github.com/music-assistant/server@2.12.0b2",
   {include-group = "sendspin"},
-  # the requirement of this provider, as in its manifest.json
-  "async-upnp-client==0.49.2",
   "codespell==2.4.3",
   "mypy==2.3.0",
   "pre-commit==4.6.2",

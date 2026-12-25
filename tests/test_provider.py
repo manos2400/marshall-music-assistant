@@ -7,7 +7,6 @@ from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from async_upnp_client.utils import CaseInsensitiveDict
 from music_assistant_models.enums import (
     IdentifierType,
     PlaybackState,
@@ -17,6 +16,8 @@ from music_assistant_models.enums import (
 )
 from music_assistant_models.errors import PlayerCommandFailed
 from music_assistant_models.player import DeviceInfo, PlayerMedia
+from zeroconf import ServiceStateChange
+from zeroconf.asyncio import AsyncServiceInfo
 
 from music_assistant.mass import MusicAssistant
 from music_assistant.models.player import Player
@@ -25,6 +26,7 @@ from music_assistant.models.player_provider import PlayerProvider
 from tests import DOMAIN
 from tests.fake_speaker import MAC_ADDRESS, RADIO_ID, FakeSpeaker
 
+ZOUND = "_zound._tcp.local."
 PROTOCOL_ID = f"marshall_{RADIO_ID.lower()}"
 
 
@@ -266,16 +268,20 @@ async def test_speaker_goes_away_and_returns(mass: MusicAssistant, speaker: Fake
     assert control.available is True
 
 
-async def test_ssdp_discovery(mass: MusicAssistant, speaker: FakeSpeaker) -> None:
-    """An SSDP answer sets up the speaker at the address of its location, once."""
+async def test_mdns_discovery(mass: MusicAssistant, speaker: FakeSpeaker) -> None:
+    """A speaker that announces itself is set up at its address, once."""
     provider = await _add_provider(mass, speaker)
     control = provider.get_protocol(PROTOCOL_ID)
     assert control is not None
+    assert mass.get_provider_manifest(DOMAIN).mdns_discovery == [ZOUND]
+    info = AsyncServiceInfo(ZOUND, f"Kitchen.{ZOUND}", addresses=[bytes([192, 168, 1, 20])])
     with patch.object(type(provider), "setup_speaker", new=AsyncMock()) as setup_speaker:
-        await provider.on_upnp_service_discovered(
-            "urn:schemas-frontier-silicon-com:undok:fsapi:1",
-            CaseInsensitiveDict({"LOCATION": "http://192.168.1.20:80/device"}),
-        )
+        for change, found in (
+            (ServiceStateChange.Added, info),
+            (ServiceStateChange.Removed, info),
+            (ServiceStateChange.Updated, None),
+        ):
+            await provider.on_mdns_service_state_change(info.name, change, found)
     setup_speaker.assert_awaited_once_with("192.168.1.20")
 
     await provider.setup_speaker(speaker.host)  # type: ignore[attr-defined]
@@ -358,3 +364,53 @@ async def test_paused_radio_is_let_go(mass: MusicAssistant, speaker: FakeSpeaker
     speaker.nodes |= {"netRemote.play.status": 0, "netRemote.sys.mode": 0}
     await control.poll()
     assert _state(player) == PlaybackState.IDLE
+
+
+async def test_presets(mass: MusicAssistant, speaker: FakeSpeaker) -> None:
+    """The stations saved on the speaker are sources, and follow the Marshall app and the knob."""
+    speaker.nodes |= {
+        "netRemote.nav.state": 0,
+        "netRemote.nav.action.selectPreset": 0,
+        "netRemote.play.caps": 2050,
+        "netRemote.play.info.name": "Old FM",
+    }
+    speaker.lists["netRemote.nav.presets"] = [
+        {"name": "Jazz & Blues", "type": "IR"},
+        {"name": "Rock FM", "type": "IR"},
+        {"name": "", "type": ""},
+    ]
+    control, _, player = await _add_speaker(mass, speaker)
+    presets = {x.id: x.name for x in player.source_list if x.id.startswith("preset_")}
+    assert presets == {"preset_0": "1. Jazz & Blues", "preset_1": "2. Rock FM"}
+
+    await mass.players.select_source(player.player_id, "preset_1")
+    assert speaker.sets[-2:] == [
+        ("netRemote.nav.state", 1),
+        ("netRemote.nav.action.selectPreset", 1),
+    ]
+    # the speaker switches over, but still names the old station and reads as idle
+    speaker.nodes["netRemote.sys.mode"] = 6
+    await control.poll()
+    assert _state(player) == PlaybackState.PLAYING
+    assert player.active_source == "preset_1"
+    assert player.current_media is not None
+    assert player.current_media.title == "Rock FM"
+
+    # the knob is turned to the other preset
+    speaker.nodes |= {"netRemote.play.status": 2, "netRemote.play.info.name": "Jazz & Blues"}
+    await control.poll()
+    assert _source(control) == "preset_0"
+
+    # paused, a preset stays the source and plays again
+    await mass.players.cmd_play_pause(player.player_id)
+    speaker.nodes["netRemote.play.status"] = 0
+    await control.poll()
+    assert _state(player) == PlaybackState.PAUSED
+    assert _source(control) == "preset_0"
+    await mass.players.cmd_play_pause(player.player_id)
+    assert speaker.sets[-1] == ("netRemote.play.control", 1)
+
+    # a station that is no preset is plain internet radio
+    speaker.nodes |= {"netRemote.play.status": 2, "netRemote.play.info.name": "Other FM"}
+    await control.poll()
+    assert _source(control) == "mode_6"
